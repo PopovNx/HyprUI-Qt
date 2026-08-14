@@ -1,0 +1,4 @@
+.qmlls.ini
+result
+.direnv/
+helper/target/
