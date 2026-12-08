@@ -13,7 +13,7 @@ Column {
     PanelHeader {
         width: parent.width
         icon: "󰈀"
-        title: "Ethernet & VPN"
+        title: "Ethernet"
         subtitle: `${NetworkService.wiredConnections.length} profiles`
 
         ChipButton {

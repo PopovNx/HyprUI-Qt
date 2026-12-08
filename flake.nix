@@ -28,7 +28,7 @@
 
           shellSrc = lib.cleanSourceWith {
             src = ./.;
-            filter = path: _type: !(builtins.elem path [ (toString ./helper) (toString ./docs) ]);
+            filter = path: _type: !(builtins.elem path [ (toString ./helper) (toString ./assets) ]);
           };
 
           runtimeDeps = with pkgs; [

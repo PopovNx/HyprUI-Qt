@@ -2,7 +2,7 @@
 
 Hyprland desktop shell built with Qt 6 / Quickshell (QML) and a Rust helper daemon.
 
-<!-- ![screenshot](screenshot.png) -->
+![desktop](assets/desktop.png)
 
 ## Features
 
