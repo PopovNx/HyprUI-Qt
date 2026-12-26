@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
+use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -80,12 +81,12 @@ fn disk_temp(source: &str) -> Option<f64> {
     temp_c(hwmon_in(&disk.join("device"))?.join("temp1_input"))
 }
 
-fn physical_interfaces() -> HashSet<String> {
+fn physical_interfaces() -> HashSet<OsString> {
     fs::read_dir("/sys/class/net")
         .map(|d| {
             d.flatten()
                 .filter(|e| e.path().join("device").exists())
-                .filter_map(|e| e.file_name().into_string().ok())
+                .map(|e| e.file_name())
                 .collect()
         })
         .unwrap_or_default()
@@ -283,7 +284,7 @@ fn amd_gpus() -> Vec<Gpu> {
 fn read_disks(disks: &mut Disks) -> Vec<Disk> {
     disks.refresh(true);
 
-    let mut entries: Vec<_> = disks.list().iter().collect();
+    let mut entries: Vec<_> = disks.iter().collect();
     entries.sort_by_key(|d| (d.mount_point().as_os_str().len(), d.mount_point().as_os_str()));
 
     let mut seen = HashSet::new();
@@ -325,11 +326,12 @@ fn run(sys_topic: Topic, net_topic: Topic) {
 
     let mut system = System::new_with_specifics(
         RefreshKind::nothing()
-            .with_cpu(CpuRefreshKind::nothing().with_cpu_usage())
+            .with_cpu(CpuRefreshKind::nothing())
             .with_memory(MemoryRefreshKind::nothing().with_ram().with_swap()),
-    );
-    let mut networks = Networks::new_with_refreshed_list();
-    let mut disks = Disks::new_with_refreshed_list();
+    )
+    .expect("read system stats");
+    let mut networks = Networks::new_with_refreshed_list().expect("read network stats");
+    let mut disks = Disks::new_with_refreshed_list().expect("read disk stats");
 
     let mut prev_net = Instant::now();
     let mut history: VecDeque<Rate> = VecDeque::with_capacity(HISTORY);

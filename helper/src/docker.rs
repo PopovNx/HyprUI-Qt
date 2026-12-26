@@ -53,8 +53,8 @@ impl Handle {
     pub async fn act(&self, id: &str, verb: Action) -> Result<()> {
         let docker = Docker::connect_with_socket_defaults()?;
         match verb {
-            Action::Start => docker.start_container(id, None).await?,
-            Action::Stop => docker.stop_container(id, None).await?,
+            Action::Start => drop(docker.start_container(id, None).await?),
+            Action::Stop => drop(docker.stop_container(id, None).await?),
             Action::Restart => docker.restart_container(id, None).await?,
         }
         Ok(())

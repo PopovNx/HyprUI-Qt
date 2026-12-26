@@ -68,6 +68,9 @@ pub enum Error {
     Docker(#[from] bollard::errors::Error),
 
     #[error(transparent)]
+    Sysinfo(#[from] sysinfo::Error),
+
+    #[error(transparent)]
     Http(#[from] http::Error),
 
     #[error(transparent)]

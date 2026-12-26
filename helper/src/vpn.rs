@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -590,7 +591,7 @@ async fn wireguard(shared: Shared, slot: watch::Sender<Option<Connection>>) -> R
         .arg(0, "org.freedesktop.systemd1.Unit")
         .build()?;
     let mut signals = MessageStream::for_match_rule(rule, &conn, None).await?;
-    let mut networks = sysinfo::Networks::new_with_refreshed_list();
+    let mut networks = sysinfo::Networks::new_with_refreshed_list()?;
     slot.send_replace(Some(conn.clone()));
 
     let result: Result<()> = async {
@@ -613,7 +614,7 @@ async fn wireguard(shared: Shared, slot: watch::Sender<Option<Connection>>) -> R
 
                 let state = unit.active_state().await.unwrap_or_default();
                 paths.insert(path);
-                let iface = networks.get(name);
+                let iface = networks.get(OsStr::new(name));
                 let up = iface.is_some();
                 tunnels.push(WgTunnel {
                     name: name.clone(),
