@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
+use procfs::process::Process;
 use serde::Serialize;
 use tokio::sync::watch;
 use zbus::{Connection, MatchRule, MessageStream, proxy};
 
 use crate::error::{Error, Result, ResultExt};
+use crate::holders::{comm, holders};
 use crate::proto::{Topic, settle};
 
 const NAME: &str = "org.supergfxctl.Daemon";
@@ -144,7 +146,7 @@ impl Handle {
     }
 
     pub async fn refresh(&self) -> Result<()> {
-        let users = tokio::task::spawn_blocking(|| holders(Path::new("/proc"), &dgpu_nodes())).await?;
+        let users = tokio::task::spawn_blocking(|| gpu_users(Path::new("/proc"), &dgpu_nodes())).await?;
         self.state.send_modify(|cur| {
             if let Some(GfxState::Ready(snap)) = cur {
                 snap.users = Some(users);
@@ -240,31 +242,20 @@ fn dgpu_nodes() -> BTreeSet<PathBuf> {
     nodes
 }
 
-fn process_name(proc_dir: &Path) -> Option<String> {
-    let cmdline = std::fs::read(proc_dir.join("cmdline")).ok()?;
-    let argv0 = cmdline.split(|b| *b == 0).next().filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned());
+fn process_name(process: &Process) -> Option<String> {
+    let argv0 = process.cmdline().ok()?.into_iter().next().filter(|a| !a.is_empty());
     let raw = match argv0 {
-
         Some(a) => a.rsplit('/').next().unwrap_or_default().split(':').next().unwrap_or_default().to_string(),
-        None => std::fs::read_to_string(proc_dir.join("comm")).ok()?,
+        None => comm(process)?,
     };
     let name = raw.trim().trim_start_matches('.').trim_end_matches("-wrapped").to_string();
     (!name.is_empty()).then_some(name)
 }
 
-fn holders(proc_root: &Path, nodes: &BTreeSet<PathBuf>) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(proc_root) else { return Vec::new() };
-    let me = std::process::id().to_string();
-    let names: BTreeSet<String> = entries
-        .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()) && n != me))
-        .filter(|e| {
-            std::fs::read_dir(e.path().join("fd"))
-                .map(|fds| fds.flatten().any(|fd| std::fs::read_link(fd.path()).is_ok_and(|t| nodes.contains(&t))))
-                .unwrap_or(false)
-        })
-        .filter_map(|e| process_name(&e.path()))
-
+fn gpu_users(proc_root: &Path, nodes: &BTreeSet<PathBuf>) -> Vec<String> {
+    let names: BTreeSet<String> = holders(proc_root, |target| nodes.contains(target))
+        .iter()
+        .filter_map(process_name)
         .filter(|n| n != "hypruiqt-helper")
         .collect();
     names.into_iter().collect()
@@ -303,6 +294,6 @@ mod tests {
         proc("14", "foot", &["/dev/dri/renderD128"]);
         proc("self", "x", &["/dev/nvidia0"]);
         let nodes: BTreeSet<PathBuf> = ["/dev/nvidia0", "/dev/dri/renderD129"].into_iter().map(PathBuf::from).collect();
-        assert_eq!(holders(root.path(), &nodes), ["Telegram", "steam", "tmux"]);
+        assert_eq!(gpu_users(root.path(), &nodes), ["Telegram", "steam", "tmux"]);
     }
 }

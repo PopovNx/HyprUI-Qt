@@ -8,6 +8,7 @@ mod config;
 mod docker;
 mod error;
 mod gfx;
+mod holders;
 #[cfg(feature = "libvirt")]
 #[allow(unsafe_code)]
 mod libvirt;

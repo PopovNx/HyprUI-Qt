@@ -7,6 +7,7 @@ use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
 use serde::Serialize;
 
 use crate::error::{Error, Result, ResultExt};
+use crate::holders::{comm, holders};
 use crate::proto::Topic;
 
 const DEV: &str = "/dev";
@@ -104,24 +105,12 @@ fn video_devices(dev: &Path) -> Result<Vec<String>> {
 }
 
 pub fn scan(proc_root: &Path) -> Vec<Holder> {
-    let Ok(entries) = std::fs::read_dir(proc_root) else {
-        return Vec::new();
-    };
-    let mut holders: Vec<Holder> = entries
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
-            let holds = std::fs::read_dir(entry.path().join("fd")).ok()?.any(|fd| {
-                fd.ok()
-                    .and_then(|fd| std::fs::read_link(fd.path()).ok())
-                    .is_some_and(|target| target.to_string_lossy().starts_with("/dev/video"))
-            });
-            if !holds {
-                return None;
-            }
-            let comm = std::fs::read_to_string(entry.path().join("comm")).ok()?.trim_end().to_string();
+    let mut holders: Vec<Holder> = holders(proc_root, |target| target.to_string_lossy().starts_with("/dev/video"))
+        .iter()
+        .filter_map(|process| {
+            let comm = comm(process)?;
             let internal = comm.starts_with("pipewire") || comm.starts_with("wireplumber");
-            (!internal).then_some(Holder { pid, comm })
+            (!internal).then_some(Holder { pid: process.pid as u32, comm })
         })
         .collect();
     holders.sort();
