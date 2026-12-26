@@ -7,16 +7,28 @@ import qs.services
 PanelWindow {
     id: root
 
+    readonly property bool active: NotificationService.popups.length > 0
+
+    onActiveChanged: active ? visible = true : hide.start()
+
     anchors { top: true; bottom: true; right: true }
     margins { top: Theme.radius + 4; bottom: 16; right: 8 }
     implicitWidth: Theme.notification.width
     exclusionMode: ExclusionMode.Normal
     exclusiveZone: 0
     color: "transparent"
+    visible: false
     mask: Region { item: cards }
 
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "notifications"
+
+    Timer {
+        id: hide
+
+        interval: Theme.anim.slow
+        onTriggered: root.visible = root.active
+    }
 
     ListView {
         id: cards
