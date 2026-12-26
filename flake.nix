@@ -199,6 +199,14 @@
                       player = mkOption { type = types.bool; default = true; description = "Show the MPRIS player card."; };
                       mixer = mkOption { type = types.bool; default = true; description = "Show the audio Mixer card."; };
                       tiles = mkOption { type = types.bool; default = true; description = "Show the Eth/Wi-Fi/BT/VPN card."; };
+                      overview = {
+                        enabled = mkOption { type = types.bool; default = true; description = "Show live workspace previews on the desktop."; };
+                        rows = mkOption {
+                          type = types.listOf (types.listOf types.str);
+                          default = [ [ "1" "2" "3" "4" ] ];
+                          description = "Workspace names shown in the overview, row by row.";
+                        };
+                      };
                       tabs = {
                         eth = autoOrBool true "Show the Ethernet tab.";
                         wifi = autoOrBool "auto" "Show the Wi-Fi tab (\"auto\" when a Wi-Fi device is present).";

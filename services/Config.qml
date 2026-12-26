@@ -33,6 +33,10 @@ Singleton {
                 player: true,
                 mixer: true,
                 tiles: true,
+                overview: {
+                    enabled: true,
+                    rows: [["1", "2", "3", "4"]]
+                },
                 tabs: {
                     eth: true,
                     wifi: "auto",
