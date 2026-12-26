@@ -2,9 +2,8 @@ use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use nvml_wrapper::Nvml;
@@ -12,6 +11,8 @@ use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, Networks, RefreshKind, System};
+use tokio::process::Command;
+use tokio::runtime::Handle;
 
 use crate::error::Result;
 use crate::proto::Topic;
@@ -21,9 +22,10 @@ const CHART: usize = 60;
 const REAL_FS: &[&str] = &["ext4", "ext3", "btrfs", "xfs", "f2fs", "vfat", "exfat", "ntfs", "ntfs3", "zfs", "bcachefs"];
 
 pub fn spawn(sys: Topic, net: Topic) {
+    let runtime = Handle::current();
     std::thread::Builder::new()
         .name("stats".into())
-        .spawn(move || run(sys, net))
+        .spawn(move || run(runtime, sys, net))
         .expect("spawn stats thread");
 }
 
@@ -195,51 +197,24 @@ pub fn run_gpu_probe() -> Result<()> {
     Ok(())
 }
 
-fn probe_nvidia_subprocess() -> Vec<(String, Gpu)> {
+fn probe_nvidia_subprocess(runtime: &Handle) -> Vec<(String, Gpu)> {
     let Ok(exe) = std::env::current_exe() else { return Vec::new() };
-    let Ok(mut child) = Command::new(exe)
-        .arg("gpu-probe")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return Vec::new();
+    let probe = async {
+        tokio::time::timeout(PROBE_TIMEOUT, Command::new(exe).arg("gpu-probe").stdin(Stdio::null()).kill_on_drop(true).output()).await
     };
-
-    let deadline = Instant::now() + PROBE_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(_) => break None,
-        }
-    };
-    if !status.is_some_and(|s| s.success()) {
-        return Vec::new();
+    match runtime.block_on(probe) {
+        Ok(Ok(out)) if out.status.success() => serde_json::from_slice(&out.stdout).unwrap_or_default(),
+        _ => Vec::new(),
     }
-    let Some(mut stdout) = child.stdout.take() else { return Vec::new() };
-    let mut buf = Vec::new();
-    if stdout.read_to_end(&mut buf).is_err() {
-        return Vec::new();
-    }
-    serde_json::from_slice(&buf).unwrap_or_default()
 }
 
-fn fill_awake_dgpus(gpus: &mut [(PathBuf, Gpu)], cache: &mut Option<(Instant, Vec<(String, Gpu)>)>) {
+fn fill_awake_dgpus(runtime: &Handle, gpus: &mut [(PathBuf, Gpu)], cache: &mut Option<(Instant, Vec<(String, Gpu)>)>) {
     let awake = |g: &Gpu| g.vendor == "nvidia" && g.power.as_deref() == Some("active");
     if !gpus.iter().any(|(_, g)| awake(g)) {
         return;
     }
     if cache.as_ref().is_none_or(|(at, _)| at.elapsed() >= DGPU_SAMPLE_EVERY) {
-        *cache = Some((Instant::now(), probe_nvidia_subprocess()));
+        *cache = Some((Instant::now(), probe_nvidia_subprocess(runtime)));
     }
     let Some((_, samples)) = cache else { return };
     for (dev, gpu) in gpus.iter_mut().filter(|(_, g)| awake(g)) {
@@ -319,7 +294,7 @@ fn sum<'a>(samples: impl Iterator<Item = &'a Rate>) -> Rate {
     samples.fold(Rate::default(), |a, s| Rate { rx: a.rx + s.rx, tx: a.tx + s.tx })
 }
 
-fn run(sys_topic: Topic, net_topic: Topic) {
+fn run(runtime: Handle, sys_topic: Topic, net_topic: Topic) {
     let pm_gpus = runtime_pm_gpus();
 
     let nvml = if pm_gpus.iter().any(|(_, v)| *v == "nvidia") { None } else { nvml() };
@@ -391,7 +366,7 @@ fn run(sys_topic: Topic, net_topic: Topic) {
             let mut gpus: Vec<Gpu> = nvml.as_ref().map(nvidia_gpus).unwrap_or_default().into_iter().map(|(_, g)| g).collect();
             gpus.extend(amd_gpus());
             let mut dgpus = sleeping_gpus(&pm_gpus);
-            fill_awake_dgpus(&mut dgpus, &mut dgpu_cache);
+            fill_awake_dgpus(&runtime, &mut dgpus, &mut dgpu_cache);
             gpus.extend(dgpus.into_iter().map(|(_, g)| g));
 
             sys_topic.set(json!({
