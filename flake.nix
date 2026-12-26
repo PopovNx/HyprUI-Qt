@@ -3,10 +3,14 @@
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-unstable";
+    quickshell = {
+      url = "github:PopovNx/quickshell/workspace-capture";
+      flake = false;
+    };
   };
 
   outputs =
-    { self, nixpkgs }:
+    { self, nixpkgs, quickshell }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
@@ -15,6 +19,8 @@
         pkgs:
         let
           inherit (pkgs) lib;
+
+          quickshellFork = pkgs.quickshell.overrideAttrs { src = quickshell; };
 
           helper = pkgs.rustPlatform.buildRustPackage {
             pname = "hypruiqt-helper";
@@ -32,7 +38,7 @@
           };
 
           runtimeDeps = with pkgs; [
-            quickshell
+            quickshellFork
             helper
             cava
             coreutils
@@ -43,16 +49,17 @@
           launcherScript = ''
             export PATH="${pkgs.lib.makeBinPath runtimeDeps}:/run/current-system/sw/bin:/etc/profiles/per-user/$USER/bin:$PATH"
             export XDG_DATA_DIRS="$HOME/.nix-profile/share:/etc/profiles/per-user/$USER/share:/run/current-system/sw/share:/usr/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
-            export QT_PLUGIN_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/plugins:${pkgs.qt6.qtsvg}/lib/qt-6/plugins:/run/current-system/sw/lib/qt-6/plugins''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
-            export QML2_IMPORT_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml:${pkgs.quickshell}/lib/qt-6/qml''${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
+            export QT_PLUGIN_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/plugins:${pkgs.qt6.qtsvg}/lib/qt-6/plugins:${pkgs.qt6Packages.qt6ct}/lib/qt-6/plugins''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+            export QML2_IMPORT_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml:${quickshellFork}/lib/qt-6/qml''${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
             export QS_ICON_THEME="''${QS_ICON_THEME:-Papirus-Dark}"
             export QT_QPA_PLATFORMTHEME="''${QT_QPA_PLATFORMTHEME:-qt6ct}"
-            exec ${pkgs.quickshell}/bin/quickshell -p ${shellSrc} "$@"
+            exec ${quickshellFork}/bin/quickshell -p ${shellSrc} "$@"
           '';
         in
         {
           packages = {
             inherit helper;
+            quickshell = quickshellFork;
             default = pkgs.writeShellScriptBin "hypruiqt" launcherScript;
           };
 
@@ -93,7 +100,7 @@
             ]);
 
             shellHook = ''
-              export QML_IMPORT_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml:${pkgs.quickshell}/lib/qt-6/qml:$PWD"
+              export QML_IMPORT_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml:${quickshellFork}/lib/qt-6/qml:$PWD"
               export QML2_IMPORT_PATH="$QML_IMPORT_PATH"
             '';
           };
