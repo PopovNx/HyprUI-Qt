@@ -3,12 +3,11 @@
 mod battery;
 mod camera;
 mod claude;
+mod clipboard;
 mod config;
 mod docker;
 mod error;
-mod exec;
 mod gfx;
-mod hyprland;
 #[cfg(feature = "libvirt")]
 #[allow(unsafe_code)]
 mod libvirt;
@@ -78,16 +77,7 @@ async fn dispatch(m: &Modules, cmd: Command) -> Reply {
             Ok(json!({ "id": id }))
         }
         Command::ClipboardCopy { text } => {
-            exec::copy_clipboard(text).await?;
-            Ok(Value::Null)
-        }
-        Command::SystemMonitor => {
-            exec::open_system_monitor(&m.config.get())?;
-            Ok(Value::Null)
-        }
-        Command::HyprlandWorkspace { name } => {
-            let mode = m.config.get().hyprland.workspace_dispatch;
-            hyprland::switch_workspace(&name, mode).await?;
+            clipboard::copy(text).await?;
             Ok(Value::Null)
         }
         Command::BatteryRefresh => {
@@ -107,10 +97,6 @@ async fn dispatch(m: &Modules, cmd: Command) -> Reply {
             m.docker.act(&id, verb).await?;
             Ok(Value::Null)
         }
-        Command::DockerLogs { name } => {
-            exec::open_docker_logs(&m.config.get(), &name)?;
-            Ok(Value::Null)
-        }
         Command::NmUp { uuid } => m.nm.up(&uuid).await,
         Command::NmDown { uuid } => m.nm.down(&uuid).await,
         Command::NmSecrets { request, secrets, cancel } => {
@@ -123,10 +109,6 @@ async fn dispatch(m: &Modules, cmd: Command) -> Reply {
         }
         Command::UnitsReset { name, scope } => {
             m.units.reset(&name, scope).await?;
-            Ok(Value::Null)
-        }
-        Command::UnitsLogs { name, scope } => {
-            exec::open_unit_logs(&m.config.get(), &name, scope)?;
             Ok(Value::Null)
         }
         Command::VpnLive { up } => {
@@ -157,11 +139,6 @@ async fn dispatch(m: &Modules, cmd: Command) -> Reply {
         #[cfg(feature = "libvirt")]
         Command::VmLive { on } => {
             m.vm.set_live(on);
-            Ok(Value::Null)
-        }
-        #[cfg(feature = "libvirt")]
-        Command::VmConsole { name } => {
-            exec::open_vm_console(&m.config.get(), &name)?;
             Ok(Value::Null)
         }
     }

@@ -50,19 +50,15 @@ pub enum Command {
     ConfigApply(Box<config::HelperConfig>),
     NotifySend(notify::Params),
     ClipboardCopy { text: String },
-    SystemMonitor,
-    HyprlandWorkspace { name: String },
     BatteryRefresh,
     BatterySetLimit { value: u8 },
     DockerRefresh,
     DockerAct { id: String, verb: docker::Action },
-    DockerLogs { name: String },
     NmUp { uuid: String },
     NmDown { uuid: String },
     NmSecrets { request: String, secrets: HashMap<String, String>, cancel: bool },
     UnitsRestart { name: String, scope: units::Scope },
     UnitsReset { name: String, scope: units::Scope },
-    UnitsLogs { name: String, scope: units::Scope },
     VpnLive { up: bool },
     VpnTailscale { up: bool },
     VpnWarp { up: bool },
@@ -72,8 +68,6 @@ pub enum Command {
     VmAct { name: String, verb: libvirt::Action },
     #[cfg(feature = "libvirt")]
     VmLive { on: bool },
-    #[cfg(feature = "libvirt")]
-    VmConsole { name: String },
 }
 
 fn parse_args<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T> {
@@ -85,10 +79,6 @@ impl Command {
         #[derive(Deserialize)]
         struct CopyArgs {
             text: String,
-        }
-        #[derive(Deserialize)]
-        struct NameArgs {
-            name: String,
         }
         #[derive(Deserialize)]
         struct BatteryLimitArgs {
@@ -142,8 +132,6 @@ impl Command {
             "config.apply" => Self::ConfigApply(Box::new(parse_args(args)?)),
             "notify.send" => Self::NotifySend(parse_args(args)?),
             "clipboard.copy" => Self::ClipboardCopy { text: parse_args::<CopyArgs>(args)?.text },
-            "system.monitor" => Self::SystemMonitor,
-            "hyprland.workspace" => Self::HyprlandWorkspace { name: parse_args::<NameArgs>(args)?.name },
             "battery.refresh" => Self::BatteryRefresh,
             "battery.setLimit" => Self::BatterySetLimit { value: parse_args::<BatteryLimitArgs>(args)?.value },
             "docker.refresh" => Self::DockerRefresh,
@@ -151,7 +139,6 @@ impl Command {
                 let a: DockerActArgs = parse_args(args)?;
                 Self::DockerAct { id: a.id, verb: a.verb }
             }
-            "docker.logs" => Self::DockerLogs { name: parse_args::<NameArgs>(args)?.name },
             "nm.up" => Self::NmUp { uuid: parse_args::<UuidArgs>(args)?.uuid },
             "nm.down" => Self::NmDown { uuid: parse_args::<UuidArgs>(args)?.uuid },
             "nm.secrets" => {
@@ -165,10 +152,6 @@ impl Command {
             "units.reset" => {
                 let a: UnitArgs = parse_args(args)?;
                 Self::UnitsReset { name: a.name, scope: a.scope }
-            }
-            "units.logs" => {
-                let a: UnitArgs = parse_args(args)?;
-                Self::UnitsLogs { name: a.name, scope: a.scope }
             }
             "vpn.live" => Self::VpnLive { up: parse_args::<UpArgs>(args)?.up },
             "vpn.tailscale" => Self::VpnTailscale { up: parse_args::<UpArgs>(args)?.up },
@@ -185,8 +168,6 @@ impl Command {
             }
             #[cfg(feature = "libvirt")]
             "vm.live" => Self::VmLive { on: parse_args::<VmLiveArgs>(args)?.on },
-            #[cfg(feature = "libvirt")]
-            "vm.console" => Self::VmConsole { name: parse_args::<NameArgs>(args)?.name },
             other => return Err(Error::UnknownCommand(other.to_string())),
         })
     }
@@ -332,10 +313,7 @@ mod tests {
         let raw: RawCommand = serde_json::from_str(r#"{"id":3,"cmd":"docker.act","args":{"id":"c1","verb":"restart"}}"#).unwrap();
         assert_eq!(Command::parse(&raw.cmd, raw.args).unwrap(), Command::DockerAct { id: "c1".into(), verb: docker::Action::Restart });
 
-        let raw: RawCommand = serde_json::from_str(r#"{"id":4,"cmd":"docker.logs","args":{"name":"web"}}"#).unwrap();
-        assert_eq!(Command::parse(&raw.cmd, raw.args).unwrap(), Command::DockerLogs { name: "web".into() });
-
-        let raw: RawCommand = serde_json::from_str(r#"{"id":5,"cmd":"notify.send","args":{"app":"Battery","summary":"Low","urgency":"critical"}}"#).unwrap();
+        let raw: RawCommand = serde_json::from_str(r#"{"id":4,"cmd":"notify.send","args":{"app":"Battery","summary":"Low","urgency":"critical"}}"#).unwrap();
         assert_eq!(
             Command::parse(&raw.cmd, raw.args).unwrap(),
             Command::NotifySend(notify::Params {

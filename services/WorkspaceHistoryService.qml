@@ -16,7 +16,14 @@ Singleton {
     function switchWorkspace(name: string): void {
         if (!name)
             return;
-        Helper.call("hyprland.workspace", { name }, null);
+        const special = name.startsWith("special:");
+        const target = name.replace(/^special:/, "");
+        if (Hyprland.usingLua) {
+            const arg = JSON.stringify(target);
+            Hyprland.dispatch(special ? `hl.dsp.workspace.toggle_special(${arg})` : `hl.dsp.focus({ workspace = ${arg} })`);
+        } else {
+            Hyprland.dispatch(`${special ? "togglespecialworkspace" : "workspace"} ${target}`);
+        }
         _touch(name);
     }
 

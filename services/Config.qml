@@ -78,9 +78,6 @@ Singleton {
                 warnAt: 80,
                 resetArmAt: 95
             },
-            hyprland: {
-                workspaceDispatch: "lua"
-            },
             terminal: ["alacritty", "--title", "{title}", "-e"],
             systemMonitor: ["missioncenter"],
             vmConsole: ["virt-viewer", "-c", "qemu:///system", "--wait", "{name}"],
@@ -103,13 +100,7 @@ Singleton {
             return;
         Helper.call("config.apply", {
             battery: settings.battery,
-            claude: settings.claude,
-            hyprland: settings.hyprland,
-            terminal: settings.terminal,
-            systemMonitor: settings.systemMonitor,
-            vmConsole: settings.vmConsole,
-            dockerLogs: settings.dockerLogs,
-            journalLogs: settings.journalLogs
+            claude: settings.claude
         }, null);
     }
 
@@ -124,20 +115,28 @@ Singleton {
         }
     }
 
+    function _fill(argv: var, key: string, value: string): var {
+        return argv.map(a => a === key ? value : a);
+    }
+
+    function _openInTerminal(title: string, argv: var): void {
+        Quickshell.execDetached([..._fill(settings.terminal, "{title}", title), ...argv]);
+    }
+
     function openSystemMonitor(): void {
-        Helper.call("system.monitor", {}, null);
+        Quickshell.execDetached(settings.systemMonitor);
     }
 
     function openVmConsole(name: string): void {
-        Helper.call("vm.console", { name }, null);
+        Quickshell.execDetached(_fill(settings.vmConsole, "{name}", name));
     }
 
     function openDockerLogs(name: string): void {
-        Helper.call("docker.logs", { name }, null);
+        _openInTerminal(`docker logs: ${name}`, _fill(settings.dockerLogs, "{name}", name));
     }
 
     function openUnitLogs(name: string, scope: string): void {
-        Helper.call("units.logs", { name, scope }, null);
+        _openInTerminal(`journal: ${name}`, [...settings.journalLogs, scope === "user" ? "--user-unit" : "-u", name]);
     }
 
     function shows(module: string, available: bool): bool {

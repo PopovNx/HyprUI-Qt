@@ -290,13 +290,6 @@
                         description = "Values the charge-limit chip cycles through.";
                       };
                     };
-                    hyprland = {
-                      workspaceDispatch = mkOption {
-                        type = types.enum [ "lua" "standard" ];
-                        default = "lua";
-                        description = "How workspace clicks dispatch: \"lua\" (`hyprctl repl`) or \"standard\" (`Hyprland.dispatch`).";
-                      };
-                    };
                     terminal = mkOption {
                       type = types.listOf types.str;
                       default = [ "alacritty" "--title" "{title}" "-e" ];
