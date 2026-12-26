@@ -6,15 +6,11 @@ use std::time::{Duration, Instant};
 
 use bitflags::bitflags;
 use futures_util::StreamExt;
-use http::{Method, Request};
-use http_body_util::{BodyExt, Full};
-use hyper::body::Bytes;
-use hyper::client::conn::http1;
-use hyper_util::rt::TokioIo;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::{Notify, watch};
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, proxy};
 
@@ -22,8 +18,8 @@ use crate::error::{Error, Result, ResultExt};
 use crate::proto::Topic;
 
 const TS_SOCKET: &str = "/run/tailscale/tailscaled.sock";
-const TS_HOST: &str = "local-tailscaled.sock";
-const ZT_ADDR: &str = "127.0.0.1:9993";
+const TS_API: &str = "http://local-tailscaled.sock/localapi/v0";
+const ZT_API: &str = "http://127.0.0.1:9993";
 
 bitflags! {
 
@@ -184,29 +180,18 @@ impl Handle {
     }
 }
 
-async fn send_request<S>(stream: S, req: Request<Full<Bytes>>) -> Result<hyper::Response<hyper::body::Incoming>>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    let (mut sender, conn) = http1::handshake(TokioIo::new(stream)).await?;
-    tokio::spawn(async move {
-        let _ = conn.await;
-    });
-    Ok(sender.send_request(req).await?)
+async fn send_request(service: &str, req: RequestBuilder) -> Result<Response> {
+    req.send().await.map_err(|e| if e.is_connect() { Error::Message(format!("{service} is not running")) } else { e.into() })
 }
 
-async fn http_exchange<S>(stream: S, req: Request<Full<Bytes>>) -> Result<(u16, Bytes)>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    tokio::time::timeout(IO_TIMEOUT, async {
-        let resp = send_request(stream, req).await?;
-        let code = resp.status().as_u16();
-        let body = resp.into_body().collect().await?.to_bytes();
-        Ok((code, body))
-    })
-    .await
-    .map_err(|_| Error::Timeout)?
+async fn http_exchange(service: &str, req: RequestBuilder) -> Result<Vec<u8>> {
+    read_body(send_request(service, req.timeout(IO_TIMEOUT)).await?).await
+}
+
+async fn read_body(resp: Response) -> Result<Vec<u8>> {
+    let status = resp.status();
+    let body = resp.bytes().await?;
+    if status.is_success() { Ok(body.into()) } else { Err(Error::http(status.as_u16(), &body)) }
 }
 
 #[derive(Default, Deserialize)]
@@ -317,55 +302,37 @@ fn ts_snapshot(status: TsStatus) -> TsSnapshot {
     }
 }
 
-async fn ts_call(method: Method, path: &str, body: Option<Vec<u8>>) -> Result<Bytes> {
-    let stream = UnixStream::connect(TS_SOCKET).await.ctx("tailscaled is not running")?;
-    let mut builder = Request::builder().method(method).uri(path).header("Host", TS_HOST).header("Sec-Tailscale", "localapi");
-    let payload = match body {
-        Some(b) => {
-            builder = builder.header("Content-Type", "application/json");
-            Full::new(Bytes::from(b))
-        }
-        None => Full::new(Bytes::new()),
-    };
-    let req = builder.body(payload)?;
-    match http_exchange(stream, req).await? {
-        (200..=299, body) => Ok(body),
-        (code, body) => Err(Error::http(code, &body)),
-    }
+fn ts_client() -> Result<Client> {
+    let headers = HeaderMap::from_iter([(HeaderName::from_static("sec-tailscale"), HeaderValue::from_static("localapi"))]);
+    Ok(Client::builder().unix_socket(TS_SOCKET).default_headers(headers).build()?)
 }
 
 async fn ts_prefs(patch: Value) -> Result<()> {
-    ts_call(Method::PATCH, "/localapi/v0/prefs", Some(serde_json::to_vec(&patch)?)).await.map(drop)
+    http_exchange("tailscaled", ts_client()?.patch(format!("{TS_API}/prefs")).json(&patch)).await.map(drop)
 }
 
 async fn tailscale(shared: Shared) -> Result<()> {
     if !in_path("tailscale") && !std::path::Path::new(TS_SOCKET).exists() {
         return Err(Error::Missing);
     }
-    let stream = UnixStream::connect(TS_SOCKET).await.ctx("tailscaled is not running")?;
+    let client = ts_client()?;
     let mask = (IpnWatchOpt::INITIAL_STATE | IpnWatchOpt::NO_PRIVATE_KEYS).bits();
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri(format!("/localapi/v0/watch-ipn-bus?mask={mask}"))
-        .header("Host", TS_HOST)
-        .header("Sec-Tailscale", "localapi")
-        .body(Full::new(Bytes::new()))?;
-    let resp = tokio::time::timeout(IO_TIMEOUT, send_request(stream, req)).await.map_err(|_| Error::Timeout)??;
-    if !resp.status().is_success() {
-        return Err(Error::HttpStatus(resp.status().as_u16()));
+    let request = send_request("tailscaled", client.get(format!("{TS_API}/watch-ipn-bus?mask={mask}")));
+    let mut bus = tokio::time::timeout(IO_TIMEOUT, request).await.map_err(|_| Error::Timeout)??;
+    if !bus.status().is_success() {
+        return Err(Error::HttpStatus(bus.status().as_u16()));
     }
-    let mut bus = resp.into_body();
 
     loop {
-        let raw = ts_call(Method::GET, "/localapi/v0/status", None).await?;
+        let raw = http_exchange("tailscaled", client.get(format!("{TS_API}/status"))).await?;
         let parsed: TsStatus = serde_json::from_slice(&raw).ctx("status JSON")?;
         shared.update(|s| s.tailscale = Some(Provider::Ready(ts_snapshot(parsed))));
         tokio::select! {
-            frame = bus.frame() => {
-                frame.ok_or(Error::StreamEnded("tailscaled IPN bus"))??;
+            frame = bus.chunk() => {
+                frame?.ok_or(Error::StreamEnded("tailscaled IPN bus"))?;
 
-                while let Ok(frame) = tokio::time::timeout(Duration::from_millis(300), bus.frame()).await {
-                    frame.ok_or(Error::StreamEnded("tailscaled IPN bus"))??;
+                while let Ok(frame) = tokio::time::timeout(Duration::from_millis(300), bus.chunk()).await {
+                    frame?.ok_or(Error::StreamEnded("tailscaled IPN bus"))?;
                 }
             }
 
@@ -429,29 +396,23 @@ fn zt_token() -> Result<String> {
     Ok(token.trim().to_string())
 }
 
-async fn zt_get<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T> {
-    let token = zt_token()?;
-    let stream = TcpStream::connect(ZT_ADDR).await.ctx("zerotier-one is not running")?;
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri(path)
-        .header("Host", ZT_ADDR)
-        .header("X-ZT1-Auth", token)
-        .body(Full::new(Bytes::new()))?;
-    match http_exchange(stream, req).await? {
-        (200..=299, body) => serde_json::from_slice(&body).ctx("ZeroTier JSON"),
-        (401, _) => Err(Error::Message("ZeroTier rejected the API token".into())),
-        (code, body) => Err(Error::http(code, &body)),
+async fn zt_get<T: DeserializeOwned>(client: &Client, path: &str) -> Result<T> {
+    let req = client.get(format!("{ZT_API}{path}")).header("X-ZT1-Auth", zt_token()?);
+    let resp = send_request("zerotier-one", req.timeout(IO_TIMEOUT)).await?;
+    if resp.status() == StatusCode::UNAUTHORIZED {
+        return Err(Error::Message("ZeroTier rejected the API token".into()));
     }
+    serde_json::from_slice(&read_body(resp).await?).ctx("ZeroTier JSON")
 }
 
 async fn zerotier(shared: Shared) -> Result<()> {
     if !in_path("zerotier-cli") {
         return Err(Error::Missing);
     }
+    let client = Client::builder().no_proxy().build()?;
     loop {
-        let status: ZtStatus = zt_get("/status").await?;
-        let networks: Vec<ZtNetwork> = zt_get("/network").await?;
+        let status: ZtStatus = zt_get(&client, "/status").await?;
+        let networks: Vec<ZtNetwork> = zt_get(&client, "/network").await?;
         shared.update(|s| s.zerotier = Some(Provider::Ready(zt_snapshot(status, networks))));
         shared.tick().await;
     }

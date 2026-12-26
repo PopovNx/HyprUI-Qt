@@ -71,10 +71,7 @@ pub enum Error {
     Sysinfo(#[from] sysinfo::Error),
 
     #[error(transparent)]
-    Http(#[from] http::Error),
-
-    #[error(transparent)]
-    Hyper(#[from] hyper::Error),
+    Http(reqwest::Error),
 
     #[error(transparent)]
     Clipboard(#[from] wl_clipboard_rs::copy::Error),
@@ -93,6 +90,12 @@ impl Error {
         let text = String::from_utf8_lossy(body);
         let text = text.trim();
         if text.is_empty() { Self::HttpStatus(code) } else { Self::Message(text.to_string()) }
+    }
+}
+
+impl From<reqwest::Error> for Error {
+    fn from(e: reqwest::Error) -> Self {
+        if e.is_timeout() { Self::Timeout } else { Self::Http(e.without_url()) }
     }
 }
 
